@@ -1,0 +1,273 @@
+# -*- coding: utf-8 -*-
+# Голова робота-компаньона — FreeCAD макрос (Macro -> Macros... -> Execute)
+# Створює новий документ з деталями:
+#   Head         — голова (друк кришкою на стіл)
+#   HatchCover   — кришка заднього люка (друк пласко)
+#   Ear          — вушко (надрукуй 2 шт.)
+#   AntennaBall  — кулька на антену (надрукуй 2 шт.; стрижень — дріт або паличка Ø3)
+#
+# Система координат: Z вгору, низ голови z = 0, ПЕРЕД = -Y, СПИНА = +Y.
+# Вал серво (центр шиї) — у точці X=0, Y=0.
+# Усі розміри — в параметрах нижче, їх можна міняти і запускати макрос знову.
+
+import math
+import FreeCAD as App
+import Part
+
+V = App.Vector
+
+# ---------------- ПАРАМЕТРИ ----------------
+H = 70.0                    # висота голови
+W_BOT, W_TOP = 106.0, 93.0  # ширина знизу / зверху (вигляд спереду — трапеція, як тіло)
+D_BOT, D_TOP = 58.0, 50.0   # глибина знизу / зверху (вигляд збоку — теж трапеція)
+R_BOT, R_TOP = 12.0, 10.0   # радіус кутів у плані
+WALL = 2.5                  # стінки, дно, кришка
+TOP_FILLET = 2.0            # заокруглення верхнього краю
+
+# Очі (дисплеї GC9A01: плата Ø38, скло Ø35.5, активна зона Ø32.5)
+EYE_X = 20.5                # центри очей на ±20.5 мм (кільця зростаються посередині)
+EYE_Z = 38.0                # висота центрів очей
+EYE_HOLE_D = 33.5           # вікно у стінці (менше скла — край скла сховано)
+EYE_RING_ID = 38.6          # гніздо під плату Ø38
+EYE_RING_OD = 42.0
+EYE_RING_LEN = 6.0
+EYE_TAB_GAP_W = 22.0        # проріз унизу кільця під «хвостик» плати з пінами
+
+# Неглибоке «скло» навколо очей, як вікно на тілі
+VISOR_W, VISOR_H, VISOR_R, VISOR_DEPTH = 82.0, 42.0, 14.0, 1.0
+
+# Мікрофон INMP441
+MIC_Z = 11.0
+MIC_HOLE_D = 3.0
+MIC_RING_ID = 14.8
+MIC_RING_OD = 17.5
+MIC_RING_LEN = 3.0
+
+# Задній техлюк
+HATCH_Z = 35.0
+RECESS_W, RECESS_H, RECESS_R, RECESS_DEPTH = 72.0, 54.0, 8.0, 1.2
+OPEN_W, OPEN_H, OPEN_R = 60.0, 44.0, 6.0
+SCREW_X, SCREW_Z = 33.0, 24.5          # гвинти M2 кришки (±X, HATCH_Z ± Z)
+BOSS_D, BOSS_LEN, PILOT_D = 5.0, 5.0, 1.8
+
+# Шия. Диск лежить на кришці тіла і тримає вагу, серво тільки крутить.
+NECK_D, NECK_T = 46.0, 3.0
+HORN_TOP = 5.0              # !!! ПОМІРЯЙ: від кришки тіла до ВЕРХУ надягнутої качалки
+HORN_L, HORN_W = 33.0, 6.6  # двопроменева качалка (32 мм) + зазор
+HORN_HUB_D = 8.0            # втулка качалки
+HORN_ROOF = 2.2             # пластик над качалкою
+SCREWDRIVER_D = 5.5         # отвір до центрального гвинта (зсередини голови)
+SERVO_CLR_D, SERVO_CLR_H = 20.0, 1.8   # виїмка: верх серво виступає над кришкою ~0.9 мм
+WIRE_X, WIRE_Y, WIRE_D = -6.0, -14.0, 11.0   # отвір для проводів у тілі
+TURN = 45.0                 # поворот голови ± градусів (паз під проводи дугою)
+
+# Вушка
+EAR_Z = 38.0
+EAR_D, EAR_T = 22.0, 6.0
+PEG_D, PEG_L = 2.9, 4.0                 # шпилька вушка в отвір Ø3.2 на боці голови
+SIDE_HOLE_D = 3.2
+ANT_HOLE_D = 3.2                        # отвір під стрижень антени Ø3
+
+# ---------------- ДОПОМІЖНІ ----------------
+def rrect_wire(w, d, r, z):
+    """Заокруглений прямокутник у площині XY на висоті z. Старт завжди з тієї ж точки."""
+    hw, hd = w / 2.0, d / 2.0
+    c = math.cos(math.pi / 4)
+    e = []
+    # нижня сторона (передня, -Y)
+    e.append(Part.LineSegment(V(-hw + r, -hd, z), V(hw - r, -hd, z)).toShape())
+    e.append(Part.Arc(V(hw - r, -hd, z), V(hw - r + r * c, -hd + r - r * c, z), V(hw, -hd + r, z)).toShape())
+    e.append(Part.LineSegment(V(hw, -hd + r, z), V(hw, hd - r, z)).toShape())
+    e.append(Part.Arc(V(hw, hd - r, z), V(hw - r + r * c, hd - r + r * c, z), V(hw - r, hd, z)).toShape())
+    e.append(Part.LineSegment(V(hw - r, hd, z), V(-hw + r, hd, z)).toShape())
+    e.append(Part.Arc(V(-hw + r, hd, z), V(-hw + r - r * c, hd - r + r * c, z), V(-hw, hd - r, z)).toShape())
+    e.append(Part.LineSegment(V(-hw, hd - r, z), V(-hw, -hd + r, z)).toShape())
+    e.append(Part.Arc(V(-hw, -hd + r, z), V(-hw + r - r * c, -hd + r - r * c, z), V(-hw + r, -hd, z)).toShape())
+    return Part.Wire(e)
+
+def rrect_face_xz(w, h, r):
+    """Заокруглений прямокутник у площині XZ (y = 0), центр у (0,0,0)."""
+    hw, hh = w / 2.0, h / 2.0
+    c = math.cos(math.pi / 4)
+    e = []
+    e.append(Part.LineSegment(V(-hw + r, 0, -hh), V(hw - r, 0, -hh)).toShape())
+    e.append(Part.Arc(V(hw - r, 0, -hh), V(hw - r + r * c, 0, -hh + r - r * c), V(hw, 0, -hh + r)).toShape())
+    e.append(Part.LineSegment(V(hw, 0, -hh + r), V(hw, 0, hh - r)).toShape())
+    e.append(Part.Arc(V(hw, 0, hh - r), V(hw - r + r * c, 0, hh - r + r * c), V(hw - r, 0, hh)).toShape())
+    e.append(Part.LineSegment(V(hw - r, 0, hh), V(-hw + r, 0, hh)).toShape())
+    e.append(Part.Arc(V(-hw + r, 0, hh), V(-hw + r - r * c, 0, hh - r + r * c), V(-hw, 0, hh - r)).toShape())
+    e.append(Part.LineSegment(V(-hw, 0, hh - r), V(-hw, 0, -hh + r)).toShape())
+    e.append(Part.Arc(V(-hw, 0, -hh + r), V(-hw + r - r * c, 0, -hh + r - r * c), V(-hw + r, 0, -hh)).toShape())
+    return Part.Face(Part.Wire(e))
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+def outer_half_depth(z):
+    return lerp(D_BOT, D_TOP, z / H) / 2.0
+
+TILT = math.degrees(math.atan(((D_BOT - D_TOP) / 2.0) / H))   # нахил переду/спини, ~3.3°
+
+def place_front(shape, zc):
+    """Деталь, змодельована біля y=0 (y=0 = ЗОВНІШНЯ поверхня переду, +Y — всередину),
+    повертаємо під нахил передньої стінки і ставимо на висоту zc."""
+    s = shape.copy()
+    s.rotate(V(0, 0, 0), V(1, 0, 0), -TILT)
+    s.translate(V(0, -outer_half_depth(zc), zc))
+    return s
+
+def place_back(shape, zc):
+    """y=0 = ЗОВНІШНЯ поверхня спини, -Y — всередину."""
+    s = shape.copy()
+    s.rotate(V(0, 0, 0), V(1, 0, 0), TILT)
+    s.translate(V(0, outer_half_depth(zc), zc))
+    return s
+
+def cyl_y(r, y0, y1, x=0.0, z=0.0):
+    return Part.makeCylinder(r, y1 - y0, V(x, y0, z), V(0, 1, 0))
+
+def ring_y(ro, ri, y0, y1, x=0.0, z=0.0):
+    return cyl_y(ro, y0, y1, x, z).cut(cyl_y(ri, y0 - 0.1, y1 + 0.1, x, z))
+
+# ---------------- КОРПУС ГОЛОВИ ----------------
+outer = Part.makeLoft([rrect_wire(W_BOT, D_BOT, R_BOT, 0.0),
+                       rrect_wire(W_TOP, D_TOP, R_TOP, H)], True, True)
+
+def at(z):
+    t = z / H
+    return lerp(W_BOT, W_TOP, t), lerp(D_BOT, D_TOP, t), lerp(R_BOT, R_TOP, t)
+
+z0, z1 = WALL, H - WALL
+w0, d0, r0 = at(z0)
+w1, d1, r1 = at(z1)
+inner = Part.makeLoft([rrect_wire(w0 - 2 * WALL, d0 - 2 * WALL, r0 - WALL, z0),
+                       rrect_wire(w1 - 2 * WALL, d1 - 2 * WALL, r1 - WALL, z1)], True, True)
+head = outer.cut(inner)
+
+# заокруглення верхнього зовнішнього краю
+try:
+    top_edges = [e for e in head.Edges if e.BoundBox.ZMin > H - 0.01]
+    head = head.makeFillet(TOP_FILLET, top_edges)
+except Exception as ex:
+    App.Console.PrintWarning("Top fillet skipped: %s\n" % ex)
+
+# ---------------- ПЕРЕД: гнізда очей і мікрофона ----------------
+adds = []
+cuts = []
+visor = rrect_face_xz(VISOR_W, VISOR_H, VISOR_R).extrude(V(0, VISOR_DEPTH + 3, 0))
+visor.translate(V(0, -3, 0))
+cuts.append(place_front(visor, EYE_Z))
+for sx in (-1, 1):
+    x = sx * EYE_X
+    ring = ring_y(EYE_RING_OD / 2, EYE_RING_ID / 2, WALL - 0.5, WALL + EYE_RING_LEN, x, 0)
+    gap = Part.makeBox(EYE_TAB_GAP_W, EYE_RING_LEN + 2, 12,
+                       V(x - EYE_TAB_GAP_W / 2, WALL - 1, -EYE_RING_OD / 2 - 3))
+    ring = ring.cut(gap)
+    adds.append(place_front(ring, EYE_Z))
+    cuts.append(place_front(cyl_y(EYE_HOLE_D / 2, -3, WALL + 0.5, x, 0), EYE_Z))
+    cuts.append(place_front(cyl_y(EYE_RING_ID / 2, WALL, WALL + EYE_RING_LEN + 1, x, 0), EYE_Z))
+
+mic_ring = ring_y(MIC_RING_OD / 2, MIC_RING_ID / 2, WALL - 0.5, WALL + MIC_RING_LEN, 0, 0)
+adds.append(place_front(mic_ring, MIC_Z))
+cuts.append(place_front(cyl_y(MIC_HOLE_D / 2, -3, WALL + 0.5, 0, 0), MIC_Z))
+
+# ---------------- СПИНА: техлюк ----------------
+recess = rrect_face_xz(RECESS_W, RECESS_H, RECESS_R).extrude(V(0, RECESS_DEPTH + 3, 0))
+recess.translate(V(0, -RECESS_DEPTH, 0))
+cuts.append(place_back(recess, HATCH_Z))
+
+opening = rrect_face_xz(OPEN_W, OPEN_H, OPEN_R).extrude(V(0, 12, 0))
+opening.translate(V(0, -8, 0))
+cuts.append(place_back(opening, HATCH_Z))
+
+for sx in (-1, 1):
+    for sz in (-1, 1):
+        bx, bz = sx * SCREW_X, sz * SCREW_Z
+        boss = cyl_y(BOSS_D / 2, -(WALL + BOSS_LEN), -(WALL - 0.5), bx, bz)
+        adds.append(place_back(boss, HATCH_Z))
+        pilot = cyl_y(PILOT_D / 2, -(WALL + BOSS_LEN), 1.0, bx, bz)
+        cuts.append(place_back(pilot, HATCH_Z))
+
+# ---------------- НИЗ: шия ----------------
+adds.append(Part.makeCylinder(NECK_D / 2, NECK_T + 0.5, V(0, 0, -NECK_T)))
+wire_a = math.degrees(math.atan2(WIRE_Y, WIRE_X))
+wire_r = math.hypot(WIRE_X, WIRE_Y)
+horn_a = wire_a + 90.0                      # качалка поперек пазу, щоб не перетинались
+
+def stadium(length, width, z, h):
+    hl = length / 2 - width / 2
+    b = Part.makeBox(2 * hl, width, h, V(-hl, -width / 2, z))
+    for q in (-hl, hl):
+        b = b.fuse(Part.makeCylinder(width / 2, h, V(q, 0, z)))
+    b = b.removeSplitter()
+    b.rotate(V(0, 0, 0), V(0, 0, 1), horn_a)
+    return b
+
+roof = HORN_TOP - NECK_T                    # стеля гнізда качалки (z голови)
+adds.append(stadium(HORN_L + 6, HORN_W + 7, WALL - 0.5, roof + HORN_ROOF - WALL + 0.5))
+cuts.append(stadium(HORN_L, HORN_W, -NECK_T - 1, HORN_TOP + 1))
+cuts.append(Part.makeCylinder(HORN_HUB_D / 2, HORN_TOP + 1, V(0, 0, -NECK_T - 1)))
+cuts.append(Part.makeCylinder(SCREWDRIVER_D / 2, 30, V(0, 0, -NECK_T - 1)))
+cuts.append(Part.makeCylinder(SERVO_CLR_D / 2, SERVO_CLR_H + 1, V(0, 0, -NECK_T - 1)))
+
+# дугоподібний паз: отвір проводів у тілі відкритий при будь-якому повороті
+ri, ro = wire_r - WIRE_D / 2, wire_r + WIRE_D / 2
+zc, hc = -NECK_T - 1, NECK_T + WALL + 8
+slot = Part.makeCylinder(ro, hc, V(0, 0, zc), V(0, 0, 1), 2 * TURN)
+slot = slot.cut(Part.makeCylinder(ri, hc + 2, V(0, 0, zc - 1)))
+slot.rotate(V(0, 0, 0), V(0, 0, 1), wire_a - TURN)
+for da in (-TURN, TURN):
+    t = math.radians(wire_a + da)
+    slot = slot.fuse(Part.makeCylinder(WIRE_D / 2, hc, V(wire_r * math.cos(t), wire_r * math.sin(t), zc)))
+cuts.append(slot)
+
+# ---------------- БОКИ: отвори під шпильки вушок ----------------
+for sx in (-1, 1):
+    x0 = sx * 44.0
+    cuts.append(Part.makeCylinder(SIDE_HOLE_D / 2, 20, V(x0, 0, EAR_Z), V(sx, 0, 0)))
+
+# ---------------- ЗБИРАННЯ ----------------
+for a in adds:
+    head = head.fuse(a)
+for c in cuts:
+    head = head.cut(c)
+head = head.removeSplitter()
+
+# ---------------- КРИШКА ЛЮКА ----------------
+cw, ch, cr, ct = RECESS_W - 0.4, RECESS_H - 0.4, RECESS_R - 0.2, RECESS_DEPTH
+cover = rrect_face_xz(cw, ch, cr)
+cover.rotate(V(0, 0, 0), V(1, 0, 0), 90)       # кладемо пласко в XY
+cover = cover.extrude(V(0, 0, ct))
+for sx in (-1, 1):
+    for sz in (-1, 1):
+        cover = cover.cut(Part.makeCylinder(1.1, ct + 1, V(sx * SCREW_X, sz * SCREW_Z, -0.5)))
+cover.translate(V(130, 0, 0))
+
+# ---------------- ВУШКО (друкувати 2 шт.) ----------------
+ear = Part.makeCylinder(EAR_D / 2, EAR_T, V(0, 0, 0))
+ear = ear.makeFillet(1.2, [e for e in ear.Edges if isinstance(e.Curve, Part.Circle)])
+ear = ear.fuse(Part.makeCylinder(PEG_D / 2, PEG_L + 1, V(0, 0, -PEG_L)))   # шпилька
+ear = ear.cut(Part.makeCylinder(ANT_HOLE_D / 2, 6, V(0, EAR_D / 2 + 0.1, EAR_T / 2), V(0, -1, 0)))
+ear.rotate(V(0, 0, 0), V(1, 0, 0), 180)     # друк пласким боком на стіл, шпилькою вгору
+ear.translate(V(0, 0, EAR_T))
+ear.translate(V(-130, 0, 0))
+
+# ---------------- КУЛЬКА АНТЕНИ (2 шт.) ----------------
+ball = Part.makeSphere(3.6, V(0, 0, 3.6 - 0.6))
+ball = ball.cut(Part.makeBox(10, 10, 1, V(-5, -5, -1)))          # пласке дно для друку
+ball = ball.cut(Part.makeCylinder(ANT_HOLE_D / 2, 4, V(0, 0, -0.1)))
+ball.translate(V(-130, 40, 0))
+
+# ---------------- ДОКУМЕНТ ----------------
+doc = App.newDocument("robot_head")
+for name, shp in (("Head", head), ("HatchCover", cover), ("Ear", ear), ("AntennaBall", ball)):
+    obj = doc.addObject("Part::Feature", name)
+    obj.Shape = shp
+doc.recompute()
+try:
+    import FreeCADGui
+    FreeCADGui.SendMsgToActiveView("ViewFit")
+    FreeCADGui.activeDocument().activeView().viewIsometric()
+except Exception:
+    pass
+App.Console.PrintMessage("Robot head created. Valid: %s\n" % head.isValid())

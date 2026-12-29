@@ -4,11 +4,11 @@
 
 A desktop robot that listens, answers with an LLM and shows emotions. It has two round displays for eyes, a head that turns on a servo, and a 3D-printed body.
 
-<!-- Photo: upload docs/robot.jpg and put this on its own line: ![Robot Companion](docs/robot.jpg) -->
+<p align="center">
+  <img src="docs/robot.jpg" alt="Assembled robot with glowing eyes" width="420">
+</p>
 
-![Eye expressions](docs/eyes.png)
-
-**Status: v0.2.** Voice, eyes and neck servo work together on the bench. Final head assembly is in progress.
+**Status: v0.2.** The robot is assembled, and voice, eyes and neck servo work together. The distance sensor is fitted in the body, but the firmware does not use it yet.
 
 ## Features
 
@@ -16,6 +16,8 @@ A desktop robot that listens, answers with an LLM and shows emotions. It has two
 - **Animated eyes:** nine expressions, blinking and idle glances, drawn in code on two GC9A01 displays.
 - **Moving head:** small gestures while talking. The LLM can also turn the head itself through MCP tools, for example after "turn your head left".
 - **Automated builds:** every firmware change is compiled in GitHub Actions and produces one ready-to-flash image.
+
+![Eye expressions](docs/eyes.png)
 
 ## How it works
 
@@ -69,7 +71,7 @@ All grounds are connected together. Left and right are as seen from the front.
 
 - [x] Printed body and working voice assistant
 - [x] Animated eyes and neck servo
-- [ ] Final head assembly
+- [x] Assembled head and body
 - [ ] Distance and temperature sensors
 - [ ] Self-hosted server instead of the cloud service
 
